@@ -18,6 +18,13 @@
 -dontwarn com.github.catvod.**
 -keep class com.cupo.cupo_x.TvBoxJarBridge { *; }
 -keep class com.cupo.cupo_x.TvBoxJarBridge$* { *; }
+# Runtime-loaded spider dex resolves these libraries by exact class names.
+-keep class okhttp3.** { *; }
+-dontwarn okhttp3.**
+-keep class okio.** { *; }
+-dontwarn okio.**
+-keep class com.google.gson.** { *; }
+-dontwarn com.google.gson.**
 
 # Keep Android WebView @JavascriptInterface bridge methods for CatVod JS runtime
 -keepattributes *Annotation*
