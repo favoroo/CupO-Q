@@ -34,9 +34,11 @@ class MainActivity : FlutterActivity() {
         private const val PLAYER_CONTROLS_CHANNEL = "com.cupo.x/player_controls"
         private const val UPDATER_CHANNEL = "com.cupo.x/updater"
         private const val JS_RUNTIME_CHANNEL = "com.cupo.x/js_runtime"
+        private const val TVBOX_JAR_CHANNEL = "com.cupo.x/tvbox_jar"
     }
 
     private var jsRuntime: CupoWebViewJsRuntime? = null
+    private var tvboxJarBridge: TvBoxJarBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -117,11 +119,23 @@ class MainActivity : FlutterActivity() {
                 runtime.handleMethodCall(call.method, call.arguments, result)
             }
         }
+
+        // TVBox / FongMi `.jar` (csp_*) spider bridge (Android-only capability).
+        val jarChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TVBOX_JAR_CHANNEL)
+        tvboxJarBridge?.dispose()
+        tvboxJarBridge = TvBoxJarBridge(applicationContext).also { bridge ->
+            jarChannel.setMethodCallHandler { call, result ->
+                bridge.handleMethodCall(call, result)
+            }
+        }
     }
 
     override fun onDestroy() {
         jsRuntime?.disposeAll()
         jsRuntime = null
+        tvboxJarBridge?.dispose()
+        tvboxJarBridge = null
         super.onDestroy()
     }
 

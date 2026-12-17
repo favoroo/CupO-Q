@@ -11,6 +11,20 @@ pluginManagement {
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
     repositories {
+        // Optionally use locally pre-seeded artifacts (see android/build.gradle.kts).
+        listOf(
+            System.getenv("CUPO_LOCAL_MAVEN"),
+            System.getProperty("user.home") + "/.gradle/cupo-local-maven",
+            System.getProperty("user.home") + "/.gradle/cupo-flutter-maven",
+        ).filterNotNull()
+            .map { java.io.File(it) }
+            .filter { it.isDirectory }
+            .forEach { dir -> maven { url = dir.toURI() } }
+        // Domestic mirrors first: AGP / Kotlin plugin downloads otherwise stall
+        // behind the machine-wide proxy in mainland China.
+        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+        maven { url = uri("https://maven.aliyun.com/repository/google") }
+        maven { url = uri("https://maven.aliyun.com/repository/public") }
         google()
         mavenCentral()
         gradlePluginPortal()
