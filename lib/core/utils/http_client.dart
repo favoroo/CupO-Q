@@ -7,6 +7,7 @@ import 'package:dio/io.dart';
 
 import 'doh_resolver.dart';
 import 'gbk_decoder.dart';
+import 'idn_url.dart';
 import 'json_comment_stripper.dart';
 
 /// Unified cross-platform HTTP client built on [Dio] with generous timeouts,
@@ -67,7 +68,9 @@ class HttpClient {
     String rawUrl, {
     Map<String, String>? existingHeaders,
   }) {
-    final trimmed = rawUrl.trim();
+    // Convert IDN hosts (e.g. 肥猫.net) to punycode before Dart parses them:
+    // Uri would otherwise percent-encode the host and Dio/HttpClient fails.
+    final trimmed = IdnUrl.normalize(rawUrl.trim(), defaultScheme: 'http');
     final uri = Uri.tryParse(trimmed);
     if (uri == null || uri.userInfo.isEmpty) {
       return (cleanUrl: trimmed, authHeaders: const {});

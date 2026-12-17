@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 
 import '../models/site_config.dart';
 import '../utils/http_client.dart';
+import '../utils/idn_url.dart';
 import '../utils/json_comment_stripper.dart';
 import '../utils/title_cleaner.dart';
 import 'catpaw_bundle_host.dart';
@@ -38,7 +39,9 @@ class SubscriptionLoader {
     int depth = 0,
     Set<String>? visited,
   }) async {
-    final url = rawUrl.trim();
+    // Normalize IDN hosts (肥猫.net -> xn--z7x900a.net) and tolerate a missing
+    // scheme so a pasted "肥猫.net/tv" works instead of failing in Dio.
+    final url = IdnUrl.normalize(rawUrl.trim(), defaultScheme: 'http');
     if (url.isEmpty) {
       throw ArgumentError('订阅地址不能为空');
     }
@@ -669,12 +672,15 @@ class SubscriptionLoader {
   }
 
   static String _resolveRelativeUrl(String? baseUrl, String target) {
-    final t = target.trim();
+    // Normalize IDN hosts first: a Chinese base host would otherwise be
+    // percent-encoded by Uri and produce unusable absolute URLs.
+    final t = IdnUrl.normalize(target.trim());
     if (t.isEmpty) return '';
     if (t.startsWith('http://') || t.startsWith('https://')) return t;
     if (baseUrl == null || baseUrl.isEmpty) return t;
     try {
-      return Uri.parse(baseUrl).resolve(t).toString();
+      final base = IdnUrl.normalize(baseUrl);
+      return Uri.parse(base).resolve(t).toString();
     } catch (_) {
       return t;
     }

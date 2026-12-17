@@ -87,6 +87,22 @@ void main() {
       expect(warning, contains('另保留 1 个站源、1 个直播源'));
     });
 
+    test('resolves relative JS URLs against a Chinese IDN base URL', () {
+      final result = SubscriptionLoader().parseSubscriptionText(
+        fongmiJson,
+        baseUrl: 'http://肥猫.net/tv',
+      );
+      expect(result.sites, hasLength(1));
+      expect(
+        result.sites.single.apiUrl,
+        'http://xn--z7x900a.net/api/drpy2.min.js',
+      );
+      expect(
+        result.sites.single.ext,
+        'http://xn--z7x900a.net/js/tuxiaobei.js',
+      );
+    });
+
     test('keeps existing native CMS/pan sites alongside skipped jar spiders', () {
       const mixedJson = '''
 {
