@@ -163,6 +163,15 @@ class TvBoxJarBridge(
         require(file.length() <= MAX_JAR_BYTES) {
             "jar too large: ${file.length()} bytes (limit $MAX_JAR_BYTES)"
         }
+        // Android 14+ (ART) refuses to load a writable dex/jar:
+        // "Writable dex file '...' is not allowed". The loader enforces the
+        // check on the container file itself, so flip off the write bit before
+        // handing the path to DexClassLoader.
+        if (file.canWrite() && !file.setReadOnly()) {
+            throw SecurityException(
+                "Unable to mark TVBox spider jar read-only: ${file.absolutePath}",
+            )
+        }
         synchronized(lock) {
             if (loadedJarPath == file.absolutePath && classLoader != null) {
                 return countSpiderClasses(file.absolutePath)
