@@ -484,7 +484,8 @@ class SubscriptionLoader {
 
     if (skippedJarCount > 0) {
       warnings.add(
-        '已自动跳过 $skippedJarCount 个仅限安卓端的 .jar (csp_*) 站源，保留 ${sites.length} 个全平台原生兼容站源。',
+        '该订阅包含 $skippedJarCount 个仅限 Android 的 .jar (csp_*) 爬虫站源，'
+        '当前版本不支持、已跳过；另保留 ${sites.length} 个站源、${lives.length} 个直播源。',
       );
     }
 

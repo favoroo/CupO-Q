@@ -55,6 +55,29 @@ class SettingsPage extends StatefulWidget {
     return trimmedInput;
   }
 
+  /// Builds the import-result toast text for both URL import and pasted JSON
+  /// import. Keeps the wording honest when a TVBox / FongMi config only carries
+  /// Android-only `.jar` (`csp_*`) spiders that this build cannot run.
+  @visibleForTesting
+  static String buildImportResultMessage({
+    required int siteCount,
+    required int liveCount,
+    required int skippedJarCount,
+    bool pastedJson = false,
+  }) {
+    final verb = pastedJson ? '已导入' : '导入';
+    final jarNote = skippedJarCount > 0
+        ? '，已跳过 $skippedJarCount 个仅限 Android 的 .jar 站源'
+        : '';
+    if (siteCount == 0 && skippedJarCount > 0) {
+      final liveNote = liveCount > 0 ? '，已同步 $liveCount 个直播源' : '';
+      return '$verb 0 个跨平台站源$jarNote$liveNote'
+          '；该源需 Android 端 .jar 爬虫支持，可改用 Android TV 版 CupO';
+    }
+    final liveNote = liveCount > 0 ? '，同步 $liveCount 个直播源' : '';
+    return '$verb $siteCount 个站源$liveNote$jarNote';
+  }
+
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -208,10 +231,13 @@ class _SettingsPageState extends State<SettingsPage> {
             ? widget.sourceManager.storage.subscriptionUrl
             : url,
       );
-      final msg =
-          '导入 ${res.sites.length} 个跨平台站源，已跳过 ${res.skippedJarCount} 个安卓 .jar 站源'
-          '${res.lives.isNotEmpty ? '，同步 ${res.lives.length} 个直播源' : ''}';
-      _toast(msg);
+      _toast(
+        SettingsPage.buildImportResultMessage(
+          siteCount: res.sites.length,
+          liveCount: res.lives.length,
+          skippedJarCount: res.skippedJarCount,
+        ),
+      );
       if (res.sites.isNotEmpty) {
         unawaited(widget.sourceManager.loadHome(forceRefresh: true));
       }
@@ -331,9 +357,14 @@ class _SettingsPageState extends State<SettingsPage> {
       if (res.sites.isNotEmpty) {
         unawaited(widget.sourceManager.loadHome(forceRefresh: true));
       }
-      final skipNote =
-          res.skippedJarCount > 0 ? '（已跳过 ${res.skippedJarCount} 个安卓 .jar 站源）' : '';
-      _toast('已导入 ${res.sites.length} 个站源、${res.lives.length} 个直播源$skipNote');
+      _toast(
+        SettingsPage.buildImportResultMessage(
+          siteCount: res.sites.length,
+          liveCount: res.lives.length,
+          skippedJarCount: res.skippedJarCount,
+          pastedJson: true,
+        ),
+      );
     } catch (e) {
       if (mounted) _toast('JSON 导入失败：$e');
     }
@@ -585,7 +616,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 _SettingsSection(
                   title: '站源与订阅',
                   subtitle:
-                      '支持 CatVodOpen 猫源 (.js)、TVBox JSON 订阅、网盘目录站 (panHtml) 与苹果 CMS JSON/XML',
+                      '支持 CatVodOpen 猫源 (.js)、TVBox JSON 订阅、网盘目录站 (panHtml) 与苹果 CMS JSON/XML；'
+                      'TVBox/FongMi 配置中的 .jar / csp_ 站源仅支持 Android 端（当前版本自动跳过）',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -595,7 +627,9 @@ class _SettingsPageState extends State<SettingsPage> {
                             child: CupoTvTextField(
                               controller: _subUrlController,
                               decoration: const InputDecoration(
-                                hintText: '输入订阅 URL（支持 index.js.md5 / .js / JSON / user:pass@）',
+                                hintText:
+                                    '输入订阅 URL（支持 index.js.md5 / .js / JSON / user:pass@；'
+                                    'TVBox .jar 站源仅 Android 端可用）',
                                 prefixIcon: Icon(
                                   Icons.link_rounded,
                                   color: CupoColors.textSecondary,
