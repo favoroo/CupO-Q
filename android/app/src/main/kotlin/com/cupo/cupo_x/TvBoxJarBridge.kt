@@ -1,6 +1,8 @@
 package com.cupo.cupo_x
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import dalvik.system.DexClassLoader
 import io.flutter.plugin.common.MethodCall
@@ -61,9 +63,11 @@ class TvBoxJarBridge(
         val className: String,
         val ext: String,
         val instance: Any,
-        val methods: Map<String, Method>,
+        val methods: Map<String, List<Method>>,
         val callLock: Any = Any(),
     )
+
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
@@ -131,10 +135,13 @@ class TvBoxJarBridge(
     }
 
     private fun reply(result: MethodChannel.Result, body: () -> Map<String, Any?>) {
-        try {
-            result.success(body())
-        } catch (t: Throwable) {
-            replyError(result, "reply", t)
+        // MethodChannel replies must be posted back to the platform thread.
+        mainHandler.post {
+            try {
+                result.success(body())
+            } catch (t: Throwable) {
+                Log.w(TAG, "reply failure: ${t.message}", t)
+            }
         }
     }
 
@@ -216,11 +223,13 @@ class TvBoxJarBridge(
         val ctor = clazz.getDeclaredConstructor().apply { isAccessible = true }
         val instance = ctor.newInstance()
 
-        // Collect callable lifecycle methods (public, single instance, name match).
-        val methodMap = HashMap<String, Method>()
+        // Collect callable lifecycle methods by name. Overloads are kept so
+        // e.g. init(Context) / init(Context, String) or the 2-/3-arg
+        // searchContent forms can be chosen by argument count at invoke time.
+        val methodMap = HashMap<String, MutableList<Method>>()
         for (m in clazz.methods) {
             if (Modifier.isStatic(m.modifiers)) continue
-            methodMap.putIfAbsent(m.name, m)
+            methodMap.getOrPut(m.name) { ArrayList() }.add(m)
         }
 
         val session = SpiderSession(
@@ -233,14 +242,12 @@ class TvBoxJarBridge(
         sessions[session.id] = session
 
         // TVBox contract: init(Context, ext) before any other call.
-        val initMethod = session.methods["init"]
-        if (initMethod != null) {
-            val args = initMethod.parameterTypes
-            when {
-                args.size == 2 -> initMethod.invoke(instance, context, ext)
-                args.size == 1 -> initMethod.invoke(instance, context)
-                else -> Unit
-            }
+        val initOverloads = session.methods["init"].orEmpty()
+        val initTwo = initOverloads.firstOrNull { it.parameterTypes.size == 2 }
+        val initOne = initOverloads.firstOrNull { it.parameterTypes.size == 1 }
+        when {
+            initTwo != null -> initTwo.invoke(instance, context, ext)
+            initOne != null -> initOne.invoke(instance, context)
         }
         return session
     }
@@ -248,8 +255,17 @@ class TvBoxJarBridge(
     private fun invoke(sessionId: String, methodName: String, rawArgs: List<Any?>): Any? {
         val session = sessions[sessionId]
             ?: throw IllegalStateException("unknown sessionId: $sessionId")
-        val method = session.methods[methodName]
+        val overloads = session.methods[methodName]
             ?: throw NoSuchMethodException("${session.className}.$methodName")
+        val matching = overloads.filter { it.parameterTypes.size == rawArgs.size }
+        if (matching.isEmpty()) {
+            throw NoSuchMethodException(
+                "${session.className}.$methodName/${rawArgs.size}",
+            )
+        }
+        // Prefer a candidate whose parameter types accept the arguments; the
+        // common case has a single arity-compatible overload.
+        val method = matching.firstOrNull { accepts(it, rawArgs) } ?: matching.first()
 
         val coerced = coerceArgs(method, rawArgs)
         synchronized(session.callLock) {
@@ -264,6 +280,25 @@ class TvBoxJarBridge(
                 executor.shutdownNow()
             }
         }
+    }
+
+    /** Loose pre-check used to pick between arity-compatible overloads. */
+    private fun accepts(method: Method, rawArgs: List<Any?>): Boolean {
+        val types = method.parameterTypes
+        for (i in types.indices) {
+            val value = rawArgs.getOrNull(i) ?: continue
+            val type = types[i]
+            val ok = when (type) {
+                Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType -> value is Boolean || value is Number || value is String
+                HashMap::class.java -> value is Map<*, *>
+                List::class.java, ArrayList::class.java -> value is List<*> || value is String
+                String::class.java -> true
+                else -> type.isInstance(value)
+            }
+            if (!ok) return false
+        }
+        return true
     }
 
     /** Maps Dart-friendly values onto the reflected parameter types. */

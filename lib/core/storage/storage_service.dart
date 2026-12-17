@@ -27,6 +27,7 @@ class StorageService {
   static const String localLiveUrlPrefix = 'local://pushed_lives/';
 
   static const String _kSubscriptionUrl = 'cupox.subscription_url';
+  static const String _kTvboxJarEnabled = 'cupox.tvbox_jar_enabled';
   static const String _kSitesJson = 'cupox.sites_json';
   static const String _kActiveSiteKey = 'cupox.active_site_key';
   static const String _kLiveSourcesJson = 'cupox.live_sources_json';
@@ -87,6 +88,15 @@ class StorageService {
 
   Future<void> setSubscriptionUrl(String url) async {
     await _requirePrefs.setString(_kSubscriptionUrl, url.trim());
+  }
+
+  /// User confirmed running TVBox/FongMi `.jar` (`csp_*`) spider dex for the
+  /// current subscription. Android only; default false keeps jar sites skipped.
+  bool get tvboxJarEnabled =>
+      _requirePrefs.getBool(_kTvboxJarEnabled) ?? false;
+
+  Future<void> setTvboxJarEnabled(bool enabled) async {
+    await _requirePrefs.setBool(_kTvboxJarEnabled, enabled);
   }
 
   List<SiteConfig> getSites() {

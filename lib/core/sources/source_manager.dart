@@ -22,6 +22,7 @@ import 'live_engine.dart';
 import 'pan_site_engine.dart';
 import 'pinyin_suggest_service.dart';
 import 'subscription_loader.dart';
+import 'tvbox_jar_engine.dart';
 
 /// Unified application controller (`ChangeNotifier`) coordinating subscriptions,
 /// instant 0.1s Stale-While-Revalidate home snapshots, category paging, detail
@@ -41,9 +42,11 @@ class SourceManager extends ChangeNotifier {
     DoubanDiscoveryEngine? doubanDiscoveryEngine,
     PinyinSuggestService? pinyinSuggestService,
     UpdateService? updateService,
+    TvBoxJarEngine? tvboxJarEngine,
   }) : _http = httpClient ?? HttpClient() {
     _cmsEngine = cmsEngine ?? CmsSourceEngine(httpClient: _http);
     _catvodJsEngine = catvodJsEngine ?? CatVodJsEngine(httpClient: _http);
+    _tvboxJarEngine = tvboxJarEngine ?? TvBoxJarEngine(httpClient: _http);
     _panResolver = panResolver ??
         PanResolver(
           storage: storage,
@@ -71,6 +74,7 @@ class SourceManager extends ChangeNotifier {
   final HttpClient _http;
   late final CmsSourceEngine _cmsEngine;
   late final CatVodJsEngine _catvodJsEngine;
+  late final TvBoxJarEngine _tvboxJarEngine;
   late final PanSiteEngine _panSiteEngine;
   late final PanResolver _panResolver;
   late final SubscriptionLoader _subscriptionLoader;
@@ -163,6 +167,7 @@ class SourceManager extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_catvodJsEngine.dispose());
+    unawaited(_tvboxJarEngine.dispose());
     super.dispose();
   }
 
@@ -199,21 +204,34 @@ class SourceManager extends ChangeNotifier {
   /// Imports a remote subscription / CatVodNode `*.js.md5` / single `.js` /
   /// CMS / Pan HTML URL, persists sites and live sources, and activates the
   /// first playable imported site immediately.
-  Future<SubscriptionImportResult> importSubscription(String url) async {
-    final result = await _subscriptionLoader.loadFromUrl(url);
+  Future<SubscriptionImportResult> importSubscription(
+    String url, {
+    bool includeJarSites = false,
+  }) async {
+    final result = await _subscriptionLoader.loadFromUrl(
+      url,
+      includeJarSites: includeJarSites,
+    );
     await _applyImportResult(
       result,
       subscriptionUrl: url,
       activateFirstSite: true,
     );
+    if (includeJarSites && result.sites.any((s) => s.isTvboxJar)) {
+      await storage.setTvboxJarEnabled(true);
+    }
     return result;
   }
+
+  /// Remembers that the user confirmed Android `.jar` (`csp_*`) spider
+  /// execution for the current subscription, so manual refreshes keep them.
+  Future<void> enableTvboxJarSources() => storage.setTvboxJarEnabled(true);
 
   /// Re-fetches the currently persisted subscription URL (e.g. on manual refresh).
   Future<SubscriptionImportResult?> refreshSubscription() async {
     final url = storage.subscriptionUrl.trim();
     if (url.isEmpty) return null;
-    return importSubscription(url);
+    return importSubscription(url, includeJarSites: storage.tvboxJarEnabled);
   }
 
   /// Imports from raw JSON subscription text directly and activates the first
@@ -221,14 +239,21 @@ class SourceManager extends ChangeNotifier {
   Future<SubscriptionImportResult> importSubscriptionText(
     String rawText, {
     String? baseUrl,
+    bool includeJarSites = false,
   }) async {
-    final result =
-        _subscriptionLoader.parseSubscriptionText(rawText, baseUrl: baseUrl);
+    final result = _subscriptionLoader.parseSubscriptionText(
+      rawText,
+      baseUrl: baseUrl,
+      includeJarSites: includeJarSites,
+    );
     await _applyImportResult(
       result,
       subscriptionUrl: baseUrl,
       activateFirstSite: true,
     );
+    if (includeJarSites && result.sites.any((s) => s.isTvboxJar)) {
+      await storage.setTvboxJarEnabled(true);
+    }
     return result;
   }
 
@@ -548,6 +573,8 @@ class SourceManager extends ChangeNotifier {
         fresh = await _doubanDiscovery.fetchHome();
       } else if (site.type == SiteType.catvodJs) {
         fresh = await _catvodJsEngine.fetchHome(site);
+      } else if (site.type == SiteType.tvboxJar) {
+        fresh = await _tvboxJarEngine.fetchHome(site);
       } else if (site.type == SiteType.panHtml) {
         fresh = await _panSiteEngine.fetchHome(site);
       } else {
@@ -603,6 +630,10 @@ class SourceManager extends ChangeNotifier {
         showUrl: category.showUrl,
       );
     }
+    // TVBox jar spiders only expose type_id categories, no filter groups.
+    if (site.type == SiteType.tvboxJar) {
+      return BrowseFilterSelection.defaultGroups;
+    }
     return BrowseFilterSelection.defaultGroups;
   }
 
@@ -623,6 +654,14 @@ class SourceManager extends ChangeNotifier {
     }
     if (site.type == SiteType.catvodJs) {
       return _catvodJsEngine.fetchCategory(
+        site,
+        typeId,
+        page: page,
+        filters: filters,
+      );
+    }
+    if (site.type == SiteType.tvboxJar) {
+      return _tvboxJarEngine.fetchCategory(
         site,
         typeId,
         page: page,
@@ -657,6 +696,11 @@ class SourceManager extends ChangeNotifier {
     if (site != null) {
       final fetched = switch (site.type) {
         SiteType.catvodJs => await _catvodJsEngine.fetchDetail(
+          site,
+          item.id,
+          fallbackTitle: item.title,
+        ),
+        SiteType.tvboxJar => await _tvboxJarEngine.fetchDetail(
           site,
           item.id,
           fallbackTitle: item.title,
@@ -754,14 +798,21 @@ class SourceManager extends ChangeNotifier {
     final effectiveSiteKey =
         (siteKey != null && siteKey.trim().isNotEmpty) ? siteKey.trim() : episode.siteKey;
     final site = effectiveSiteKey.isNotEmpty ? _findSiteByKey(effectiveSiteKey) : null;
-    if (site != null && site.type == SiteType.catvodJs) {
+    if (site != null &&
+        (site.type == SiteType.catvodJs || site.type == SiteType.tvboxJar)) {
       final effectiveFlag =
           (playFlag != null && playFlag.trim().isNotEmpty) ? playFlag.trim() : episode.playFlag;
-      final playRes = await _catvodJsEngine.resolvePlay(
-        site,
-        flag: effectiveFlag,
-        id: unwrappedUrl,
-      );
+      final playRes = site.type == SiteType.tvboxJar
+          ? await _tvboxJarEngine.resolvePlay(
+              site,
+              flag: effectiveFlag,
+              id: unwrappedUrl,
+            )
+          : await _catvodJsEngine.resolvePlay(
+              site,
+              flag: effectiveFlag,
+              id: unwrappedUrl,
+            );
       final resolvedPan = PanResolver.parsePanUrl(
         playRes.url,
         fallbackPasscode: episode.passcode,
@@ -883,6 +934,7 @@ class SourceManager extends ChangeNotifier {
             try {
               final rawItems = await (switch (site.type) {
                 SiteType.catvodJs => _catvodJsEngine.search(site, kw),
+                SiteType.tvboxJar => _tvboxJarEngine.search(site, kw),
                 SiteType.panHtml => _panSiteEngine.search(site, kw),
                 SiteType.cmsJson || SiteType.cmsXml =>
                   _cmsEngine.search(site, kw),
@@ -1216,6 +1268,7 @@ class SourceManager extends ChangeNotifier {
       );
       final keepBundleUrls = _extractCatPawBundleUrls(nextSites);
       await _catvodJsEngine.clearCache(keepBundleUrls: keepBundleUrls);
+      unawaited(_tvboxJarEngine.clearCache());
       _sites = nextSites;
       await storage.saveSites(_sites);
       if (activateFirstSite && _sites.isNotEmpty) {

@@ -224,7 +224,33 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     setState(() => _isImporting = true);
     try {
-      final res = await widget.sourceManager.importSubscription(url);
+      // Probe first (no persistence) so Android users can confirm before any
+      // third-party .jar (csp_*) spider dex is downloaded and executed.
+      final probe =
+          await widget.sourceManager.subscriptionLoader.loadFromUrl(url);
+      if (!mounted) return;
+      SubscriptionImportResult res = probe;
+      if (probe.skippedJarCount > 0 && Platform.isAndroid) {
+        final enable = await _confirmEnableTvboxJarSites(
+          probe.skippedJarCount,
+          url,
+        );
+        if (!mounted) return;
+        if (!enable) {
+          _toast('已取消导入（未写入任何站源）');
+          return;
+        }
+        res = await widget.sourceManager.importSubscription(
+          url,
+          includeJarSites: true,
+        );
+      } else {
+        await widget.sourceManager.applySubscriptionResult(
+          probe,
+          subscriptionUrl: url,
+          activateFirstSite: true,
+        );
+      }
       if (!mounted) return;
       _syncSubscriptionUrlField(
         widget.sourceManager.storage.isInitialized
@@ -246,6 +272,34 @@ class _SettingsPageState extends State<SettingsPage> {
     } finally {
       if (mounted) setState(() => _isImporting = false);
     }
+  }
+
+  /// Asks the user before downloading and running third-party dex code from a
+  /// TVBox/FongMi `.jar` (`csp_*`) spider bundle.
+  Future<bool> _confirmEnableTvboxJarSites(int count, String source) async {
+    final host = Uri.tryParse(source)?.host ?? source;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('启用 Android .jar 爬虫站源？'),
+        content: Text(
+          '此订阅包含 $count 个 Android 原生 .jar (csp_*) 站源。'
+          '启用后将下载并运行第三方 dex 代码（来源：$host）。\n\n'
+          '仅在信任该订阅来源时继续。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('下载并启用'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
   }
 
   Future<void> _showAddSiteDialog() async {
@@ -343,8 +397,19 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted || rawJson == null || rawJson.trim().isEmpty) return;
 
     try {
-      final res = widget.sourceManager.subscriptionLoader
+      var res = widget.sourceManager.subscriptionLoader
           .parseSubscriptionText(rawJson.trim());
+      if (res.skippedJarCount > 0 && Platform.isAndroid) {
+        final enable = await _confirmEnableTvboxJarSites(
+          res.skippedJarCount,
+          '本地粘贴的 JSON',
+        );
+        if (!mounted) return;
+        if (enable) {
+          res = widget.sourceManager.subscriptionLoader
+              .parseSubscriptionText(rawJson.trim(), includeJarSites: true);
+        }
+      }
       if (res.sites.isEmpty && res.lives.isEmpty) {
         _toast('导入失败：JSON 中未识别到有效站源或直播源');
         return;
@@ -354,6 +419,9 @@ class _SettingsPageState extends State<SettingsPage> {
         activateFirstSite: true,
       );
       if (!mounted) return;
+      if (res.sites.any((s) => s.isTvboxJar)) {
+        await widget.sourceManager.enableTvboxJarSources();
+      }
       if (res.sites.isNotEmpty) {
         unawaited(widget.sourceManager.loadHome(forceRefresh: true));
       }
@@ -617,7 +685,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: '站源与订阅',
                   subtitle:
                       '支持 CatVodOpen 猫源 (.js)、TVBox JSON 订阅、网盘目录站 (panHtml) 与苹果 CMS JSON/XML；'
-                      'TVBox/FongMi 配置中的 .jar / csp_ 站源仅支持 Android 端（当前版本自动跳过）',
+                      'TVBox/FongMi 配置中的 .jar / csp_ 站源仅 Android 端可用（导入时确认后启用）',
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -629,7 +697,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               decoration: const InputDecoration(
                                 hintText:
                                     '输入订阅 URL（支持 index.js.md5 / .js / JSON / user:pass@；'
-                                    'TVBox .jar 站源仅 Android 端可用）',
+                                    'Android 端可确认启用 .jar 站源）',
                                 prefixIcon: Icon(
                                   Icons.link_rounded,
                                   color: CupoColors.textSecondary,
