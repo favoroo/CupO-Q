@@ -114,6 +114,28 @@ kotlin {
     }
 }
 
+dependencies {
+    // Several Flutter plugins (jni, jni_flutter, media_kit_libs_android_video)
+    // compile against androidx.annotation but do not declare it themselves.
+    implementation("androidx.annotation:annotation:1.9.1")
+    // FlutterActivity extends androidx Activity/LifecycleOwner; the engine POM
+    // resolves these transitively, but our offline local repo needs them
+    // declared explicitly.
+    implementation("androidx.core:core:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-common:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-runtime:2.8.7")
+    // Some plugins pull an older lifecycle-runtime-ktx whose classes now live
+    // inside lifecycle-runtime, causing duplicate-class errors. Pin it away.
+    configurations.all {
+        exclude(group = "androidx.lifecycle", module = "lifecycle-runtime-ktx")
+    }
+    // Runtime host libraries required by TVBox / FongMi `.jar` (`csp_*`) spiders.
+    // The dex bundles only reference these public APIs; they are not bundled in
+    // the dex itself, so the host app must provide them.
+    implementation("com.squareup.okhttp3:okhttp:3.12.13")
+    implementation("com.google.code.gson:gson:2.10.1")
+}
+
 flutter {
     source = "../.."
 }

@@ -12,6 +12,13 @@
 -dontwarn com.sun.jna.**
 -keep class io.flutter.plugins.** { *; }
 
+# Keep TVBox / FongMi `.jar` (`csp_*`) spider host shims and the dex bridge.
+# Spiders loaded from a DexClassLoader reference these by exact name/signature.
+-keep class com.github.catvod.** { *; }
+-dontwarn com.github.catvod.**
+-keep class com.cupo.cupo_x.TvBoxJarBridge { *; }
+-keep class com.cupo.cupo_x.TvBoxJarBridge$* { *; }
+
 # Keep Android WebView @JavascriptInterface bridge methods for CatVod JS runtime
 -keepattributes *Annotation*
 -keep class com.cupo.cupo_x.**$JsBridge { *; }
