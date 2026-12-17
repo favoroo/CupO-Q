@@ -2,7 +2,12 @@ enum SiteType {
   cmsJson,
   cmsXml,
   panHtml,
-  catvodJs;
+  catvodJs,
+
+  /// TVBox / FongMi `.jar` (`csp_*`) dex spider. Android-only capability:
+  /// the site is backed by a class inside the subscription's top-level
+  /// `spider` bundle and executed through the native jar bridge.
+  tvboxJar;
 
   String toJsonValue() => name;
 
@@ -14,6 +19,8 @@ enum SiteType {
         return SiteType.panHtml;
       case 'catvodJs':
         return SiteType.catvodJs;
+      case 'tvboxJar':
+        return SiteType.tvboxJar;
       case 'cmsJson':
       default:
         return SiteType.cmsJson;
@@ -32,6 +39,9 @@ class SiteConfig {
     this.ext = '',
     this.order = 0,
     this.enabled = true,
+    this.jarUrl = '',
+    this.jarMd5 = '',
+    this.spiderClass = '',
   });
 
   final String key;
@@ -44,8 +54,18 @@ class SiteConfig {
   final int order;
   final bool enabled;
 
+  /// TVBox/FongMi `spider` bundle URL (may be a dex renamed as .png).
+  final String jarUrl;
+
+  /// Optional 32-hex MD5 of [jarUrl] declared by the subscription.
+  final String jarMd5;
+
+  /// Spider class name inside the bundle (e.g. `Douban` from `csp_Douban`).
+  final String spiderClass;
+
   bool get isPanSite => type == SiteType.panHtml;
   bool get isCatvodJs => type == SiteType.catvodJs;
+  bool get isTvboxJar => type == SiteType.tvboxJar;
 
   SiteConfig copyWith({
     String? key,
@@ -57,6 +77,9 @@ class SiteConfig {
     String? ext,
     int? order,
     bool? enabled,
+    String? jarUrl,
+    String? jarMd5,
+    String? spiderClass,
   }) {
     return SiteConfig(
       key: key ?? this.key,
@@ -68,6 +91,9 @@ class SiteConfig {
       ext: ext ?? this.ext,
       order: order ?? this.order,
       enabled: enabled ?? this.enabled,
+      jarUrl: jarUrl ?? this.jarUrl,
+      jarMd5: jarMd5 ?? this.jarMd5,
+      spiderClass: spiderClass ?? this.spiderClass,
     );
   }
 
@@ -81,6 +107,9 @@ class SiteConfig {
         'ext': ext,
         'order': order,
         'enabled': enabled,
+        if (jarUrl.isNotEmpty) 'jarUrl': jarUrl,
+        if (jarMd5.isNotEmpty) 'jarMd5': jarMd5,
+        if (spiderClass.isNotEmpty) 'spiderClass': spiderClass,
       };
 
   factory SiteConfig.fromJson(Map<String, dynamic> json) {
@@ -95,6 +124,9 @@ class SiteConfig {
       ext: (json['ext'] ?? '').toString(),
       order: json['order'] is num ? (json['order'] as num).toInt() : 0,
       enabled: json['enabled'] is bool ? json['enabled'] as bool : true,
+      jarUrl: (json['jarUrl'] ?? '').toString(),
+      jarMd5: (json['jarMd5'] ?? '').toString(),
+      spiderClass: (json['spiderClass'] ?? '').toString(),
     );
   }
 }

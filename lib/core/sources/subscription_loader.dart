@@ -20,10 +20,12 @@ class SubscriptionLoader {
     HttpClient? httpClient,
     CatPawBundleHost? catPawHost,
     bool? isMobilePlatform,
+    bool? jarSitesSupported,
   })  : _http = httpClient ?? HttpClient(),
         _catPawHost = catPawHost ?? CatPawBundleHost.shared,
         _isMobilePlatform =
-            isMobilePlatform ?? (Platform.isIOS || Platform.isAndroid);
+            isMobilePlatform ?? (Platform.isIOS || Platform.isAndroid),
+        _jarSitesSupported = jarSitesSupported ?? Platform.isAndroid;
 
   /// Threshold above which an unknown `*.js.md5` / `index.js` target on a
   /// mobile device without local Node runtime is assumed to be a multi-MB
@@ -34,10 +36,15 @@ class SubscriptionLoader {
   final CatPawBundleHost _catPawHost;
   final bool _isMobilePlatform;
 
+  /// Whether this build/platform can execute TVBox `.jar` (`csp_*`) spiders.
+  /// Android only; tests may override it.
+  final bool _jarSitesSupported;
+
   Future<SubscriptionImportResult> loadFromUrl(
     String rawUrl, {
     int depth = 0,
     Set<String>? visited,
+    bool includeJarSites = false,
   }) async {
     // Normalize IDN hosts (肥猫.net -> xn--z7x900a.net) and tolerate a missing
     // scheme so a pasted "肥猫.net/tv" works instead of failing in Dio.
@@ -192,7 +199,11 @@ class SubscriptionLoader {
       }
     }
 
-    return parseSubscriptionText(rawText, baseUrl: url);
+    return parseSubscriptionText(
+      rawText,
+      baseUrl: url,
+      includeJarSites: includeJarSites,
+    );
   }
 
   Future<void> _guardMobileLargeBundleBeforeDownload(
@@ -352,6 +363,7 @@ class SubscriptionLoader {
     String rawText, {
     String? baseUrl,
     String? catPawBundleUrl,
+    bool includeJarSites = false,
   }) {
     final cleaned = JsonCommentStripper.decodeSubscriptionPayload(rawText);
     if (cleaned.isEmpty) {
@@ -393,6 +405,12 @@ class SubscriptionLoader {
     final lives = <LiveSourceConfig>[];
     final warnings = <String>[];
     var skippedJarCount = 0;
+    var jarSiteCount = 0;
+    // TVBox / FongMi subscriptions carry their `.jar` spiders in a top-level
+    // `spider` bundle: "https://.../spider.png;md5;<32-hex>".
+    final spiderMeta = _parseSpiderMeta(
+      root['spider'] ?? videoNode?['spider'],
+    );
 
     final rawSitesList = <dynamic>[
       if (root['sites'] is List) ...(root['sites'] as List),
@@ -415,6 +433,39 @@ class SubscriptionLoader {
         final isCatPawRoute = catPawBundleUrl != null &&
             catPawBundleUrl.isNotEmpty &&
             api.startsWith('/spider/');
+
+        // TVBox/FongMi jar spider (`type: 3`, `api: "csp_XXX"`).
+        if (!isCatPawRoute && _isCatvodJarSite(rawType, api)) {
+          if (_jarSitesSupported &&
+              includeJarSites &&
+              spiderMeta.url.isNotEmpty) {
+            var key = rawKey.isNotEmpty ? rawKey : _makeSiteKey(cleanName, i);
+            while (!usedKeys.add(key)) {
+              key = '${key}_$i';
+            }
+            sites.add(
+              SiteConfig(
+                key: key,
+                name: cleanName.isNotEmpty ? cleanName : key,
+                type: SiteType.tvboxJar,
+                apiUrl: api,
+                searchable: _toBool(item['searchable'], defaultValue: true),
+                quickSearch:
+                    _toBool(item['quickSearch'], defaultValue: true),
+                ext: ext,
+                order: sites.length,
+                enabled: _toBool(item['enabled'], defaultValue: true),
+                jarUrl: spiderMeta.url,
+                jarMd5: spiderMeta.md5,
+                spiderClass: api.substring(4),
+              ),
+            );
+            jarSiteCount++;
+          } else {
+            skippedJarCount++;
+          }
+          continue;
+        }
 
         final isJsSite = isCatPawRoute || _isCatvodJsSite(rawType, api, ext);
         if (!isJsSite && _isUnsupportedAndroidJarSite(rawType, api, jarField)) {
@@ -491,6 +542,12 @@ class SubscriptionLoader {
         '当前版本不支持、已跳过；另保留 ${sites.length} 个站源、${lives.length} 个直播源。',
       );
     }
+    if (jarSiteCount > 0) {
+      warnings.add(
+        '已识别 $jarSiteCount 个 Android .jar (csp_*) 站源，'
+        '首次打开将下载并运行订阅附带的第三方 dex 爬虫。',
+      );
+    }
 
     return SubscriptionImportResult(
       sites: sites,
@@ -557,6 +614,38 @@ class SubscriptionLoader {
       }
     }
     return false;
+  }
+
+  /// Parses a TVBox/FongMi top-level `spider` value into its bundle URL and
+  /// optional MD5: `https://host/x.png;md5;<32-hex>`. Invisible bidi marks
+  /// (U+200E etc.) and whitespace are stripped; invalid entries yield empties.
+  static ({String url, String md5}) _parseSpiderMeta(dynamic raw) {
+    if (raw is! String) return (url: '', md5: '');
+    var s = raw
+        .replaceAll(RegExp(r'[\u200B-\u200D\u200E\u200F\u202A-\u202E\uFEFF]'), '')
+        .trim();
+    if (s.isEmpty) return (url: '', md5: '');
+    final parts = s.split(';').map((p) => p.trim()).toList();
+    var url = IdnUrl.normalize(parts.first);
+    if (!(url.startsWith('http://') || url.startsWith('https://'))) {
+      return (url: '', md5: '');
+    }
+    var md5 = '';
+    if (parts.length >= 3 && parts[1].toLowerCase() == 'md5') {
+      md5 = parts[2].toLowerCase();
+    } else if (parts.length >= 2 &&
+        RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(parts[1])) {
+      md5 = parts[1].toLowerCase();
+    }
+    if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(md5)) md5 = '';
+    return (url: url, md5: md5);
+  }
+
+  static bool _isCatvodJarSite(dynamic rawType, String api) {
+    final typeInt = rawType is num
+        ? rawType.toInt()
+        : int.tryParse((rawType ?? '').toString());
+    return typeInt == 3 && api.toLowerCase().startsWith('csp_');
   }
 
   static bool _isUnsupportedAndroidJarSite(
